@@ -3,9 +3,9 @@ export const config = {
 };
 
 const PROVIDERS = {
-  hunyuan: 'https://tencent-hunyuan3d-2.hf.space',
-  trellis: 'https://microsoft-trellis.hf.space',
-  triposr: 'https://stabilityai-triposr.hf.space'
+  trellis2: 'https://prithivmlmods-trellis-2-text-to-3d.hf.space',
+  sf3d: 'https://stabilityai-stable-fast-3d.hf.space',
+  sketch2trellis: 'https://linoyts-sketch-to-3d.hf.space'
 };
 
 const json = (statusCode, body) => new Response(JSON.stringify(body), {
@@ -18,45 +18,151 @@ const json = (statusCode, body) => new Response(JSON.stringify(body), {
   }
 });
 
-function findApiName(config) {
-  const names = [];
-  const dependencies = config?.dependencies || [];
-  dependencies.forEach((dependency, index) => {
-    if (dependency.api_name) names.push({ name: dependency.api_name, index });
-  });
-  Object.entries(config?.named_endpoints || {}).forEach(([name]) => names.push({ name, index: -1 }));
+async function getApiInfo(baseUrl, headers) {
+  let lastError = 'схема API недоступна';
+  for (const path of ['/gradio_api/info', '/info']) {
+    let response;
+    try {
+      response = await fetch(`${baseUrl}${path}`, { headers });
+    } catch (error) {
+      lastError = `${path}: ${error instanceof Error ? error.message : String(error)}`;
+      continue;
+    }
+    const text = await response.text();
+    if (!response.ok) {
+      lastError = `${path}: HTTP ${response.status} ${response.statusText}: ${responseBodySummary(text)}`;
+      continue;
+    }
 
-  const preferred = ['generate', 'submit', 'run', 'infer', 'predict', 'process', 'image'];
-  names.sort((a, b) => {
-    const rank = name => preferred.findIndex(part => name.toLowerCase().includes(part));
-    const ar = rank(a.name);
-    const br = rank(b.name);
-    return (ar === -1 ? 99 : ar) - (br === -1 ? 99 : br);
-  });
-  return names.find(item => item.name)?.name || null;
+    let info;
+    try {
+      info = JSON.parse(text);
+    } catch {
+      lastError = `${path}: некорректный JSON: ${responseBodySummary(text)}`;
+      continue;
+    }
+    if (info?.named_endpoints && Object.keys(info.named_endpoints).length) return info;
+    lastError = `${path}: в схеме нет named_endpoints`;
+  }
+  throw new Error(`Не удалось прочитать схему Gradio: ${lastError}`);
 }
 
-function buildRequestData(config, apiName, prompt, image) {
-  const dependencies = config?.dependencies || [];
-  const dependency = dependencies.find(item => item.api_name === apiName);
-  const inputIds = dependency?.inputs || [];
-  const components = config?.components || [];
-  const data = [];
+function endpointParameters(endpoint) {
+  return Array.isArray(endpoint?.parameters) ? endpoint.parameters : [];
+}
 
-  inputIds.forEach(inputId => {
-    const component = components.find(item => item.id === inputId);
-    const prop = component?.props || {};
-    const type = component?.type || prop?.type || '';
-    if (/textbox|text/i.test(type)) data.push(prompt);
-    else if (/image|upload/i.test(type)) data.push(image || null);
-    else if (/checkbox/i.test(type)) data.push(false);
-    else if (/slider|number/i.test(type)) data.push(prop?.value ?? 0);
-    else if (/dropdown|radio/i.test(type)) data.push(prop?.value ?? prop?.choices?.[0] ?? null);
-    else data.push(prompt);
+function parameterName(parameter) {
+  return `${parameter?.parameter_name || ''} ${parameter?.label || ''}`.toLowerCase();
+}
+
+function isImageParameter(parameter) {
+  const component = String(parameter?.component || '').toLowerCase();
+  const name = parameterName(parameter);
+  if (/^(textbox|text|markdown)$/.test(component)) return false;
+  if (/^(image|imageeditor|imageslider|gallery)$/.test(component)) return true;
+  return /image|photo|picture|sketch|multiimages/.test(name);
+}
+
+function isPromptParameter(parameter) {
+  const name = parameterName(parameter);
+  if (/negative/.test(name)) return false;
+  return /prompt|description|(^|\s)text(\s|$)/.test(name) ||
+    (String(parameter?.component || '').toLowerCase() === 'textbox' && /input|idea|query/.test(name));
+}
+
+function endpointReturnsModel(endpoint) {
+  return (endpoint?.returns || []).some(output => {
+    const component = String(output?.component || '').toLowerCase();
+    const shape = JSON.stringify(output?.type || {}).toLowerCase();
+    return /model3d|downloadbutton|mesh/.test(component) || /\.glb|glb/.test(shape);
   });
+}
 
-  if (!data.length) data.push(prompt);
-  return data;
+function endpointReturnsImage(endpoint) {
+  return (endpoint?.returns || []).some(output =>
+    /^(image|gallery|imageslider)$/.test(String(output?.component || '').toLowerCase())
+  );
+}
+
+function endpointNameScore(name) {
+  const normalized = name.toLowerCase();
+  if (/preprocess|reset|start_session|extract_gaussian/.test(normalized)) return -100;
+  if (/image_to_3d|text_to_3d|generate|run_button|predict|infer|process/.test(normalized)) return 35;
+  return 0;
+}
+
+function findModelEndpoint(info, imageAvailable) {
+  return Object.entries(info.named_endpoints || {})
+    .map(([name, endpoint]) => {
+      const parameters = endpointParameters(endpoint);
+      const hasImage = parameters.some(isImageParameter);
+      const hasPrompt = parameters.some(isPromptParameter);
+      const isNamed3dMethod = /image_to_3d|text_to_3d/i.test(name);
+      const needsImage = parameters.some(parameter =>
+        isImageParameter(parameter) && parameter.parameter_has_default === false
+      );
+      if ((!hasImage && !hasPrompt) || (needsImage && !imageAvailable)) return null;
+      if (!endpointReturnsModel(endpoint) &&
+          endpointReturnsImage(endpoint) &&
+          !isNamed3dMethod) return null;
+      const score = (endpointReturnsModel(endpoint) ? 100 : 0) +
+        (hasImage ? 40 : 0) + (hasPrompt ? 25 : 0) + endpointNameScore(name);
+      return { name, endpoint, score };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score)[0] || null;
+}
+
+function findPromptImageEndpoint(info) {
+  return Object.entries(info.named_endpoints || {})
+    .map(([name, endpoint]) => {
+      const parameters = endpointParameters(endpoint);
+      if (!parameters.some(isPromptParameter) ||
+          parameters.some(isImageParameter) ||
+          !endpointReturnsImage(endpoint)) return null;
+      return { name, endpoint, score: endpointNameScore(name) };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score)[0] || null;
+}
+
+function findModelPostprocessEndpoint(info) {
+  return Object.entries(info.named_endpoints || {})
+    .map(([name, endpoint]) => {
+      const parameters = endpointParameters(endpoint);
+      if (!endpointReturnsModel(endpoint) ||
+          parameters.some(parameter => isImageParameter(parameter) || isPromptParameter(parameter)) ||
+          parameters.some(parameter => parameter.parameter_has_default === false)) return null;
+      const score = (/extract_glb/i.test(name) ? 100 : 0) + endpointNameScore(name);
+      return { name, endpoint, score };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score)[0] || null;
+}
+
+function imageValueForParameter(parameter, image) {
+  if (!image) return parameter?.parameter_has_default ? parameter.parameter_default : null;
+  const component = String(parameter?.component || '').toLowerCase();
+  if (component === 'gallery' || /multiimages/.test(parameterName(parameter))) {
+    return [{ image }];
+  }
+  if (component === 'imageslider') return [image, null];
+  return image;
+}
+
+function buildRequestData(endpoint, prompt, image) {
+  return endpointParameters(endpoint).map(parameter => {
+    if (isImageParameter(parameter)) return imageValueForParameter(parameter, image);
+    if (isPromptParameter(parameter)) return prompt;
+    if (parameter.parameter_has_default) return parameter.parameter_default;
+    const component = String(parameter.component || '').toLowerCase();
+    const type = String(parameter.type?.type || '').toLowerCase();
+    if (component === 'checkbox' || type === 'boolean') return false;
+    if (component === 'slider' || type === 'number') return 0;
+    const choices = parameter.type?.enum || parameter.type?.choices;
+    if (Array.isArray(choices) && choices.length) return choices[0];
+    return null;
+  });
 }
 
 function getResponseFailure(payload) {
@@ -112,9 +218,10 @@ async function uploadImage(baseUrl, image, headers) {
   return { path };
 }
 
-async function readEventStream(response, baseUrl) {
+async function readEventStream(response) {
   const text = await response.text();
-  let glbUrl = null;
+  let result = null;
+  let complete = false;
   let eventType = '';
 
   for (const line of text.split(/\r?\n/)) {
@@ -130,23 +237,19 @@ async function readEventStream(response, baseUrl) {
       const failure = getResponseFailure(parsed);
       if (failure) throw new Error(failure);
       if (eventType === 'error') throw new Error(payload);
-      glbUrl = findGlbUrl(parsed, baseUrl);
-      if (glbUrl) return glbUrl;
+      result = parsed;
+      if (eventType === 'complete') {
+        complete = true;
+        break;
+      }
     } catch (error) {
       if (error instanceof Error && (getResponseFailure(parseJson(payload)) || eventType === 'error')) {
         throw new Error(`Gradio event ${eventType || 'error'}: ${error.message}`);
       }
-      const match = payload.match(/https?:\/\/[^"' <>\s]+\.glb(?:\?[^"' <>\s]*)?/i);
-      if (match) glbUrl = match[0];
-      if (!glbUrl) {
-        const fileMatch = payload.match(/\/file=[^"' <>\s]+\.glb(?:\?[^"' <>\s]*)?/i);
-        if (fileMatch) glbUrl = new URL(fileMatch[0], baseUrl).toString();
-      }
-      if (glbUrl) return glbUrl;
     }
     eventType = '';
   }
-  return glbUrl;
+  return { result, complete };
 }
 
 function parseJson(text) {
@@ -163,6 +266,8 @@ function findGlbUrl(value, baseUrl) {
     const match = value.match(/https?:\/\/[^"' <>\s]+\.glb(?:\?[^"' <>\s]*)?/i);
     if (match) return match[0];
     if (/\.glb(?:\?|$)/i.test(value)) {
+      if (value.startsWith('/gradio_api/file=')) return new URL(value, baseUrl).toString();
+      if (/^\/?tmp\//.test(value)) return new URL(`/gradio_api/file=${value.startsWith('/') ? value : `/${value}`}`, baseUrl).toString();
       if (value.startsWith('/')) return new URL(value, baseUrl).toString();
       return value;
     }
@@ -174,12 +279,83 @@ function findGlbUrl(value, baseUrl) {
       if (url) return url;
     }
   } else if (typeof value === 'object') {
+    const url = typeof value.url === 'string' ? findGlbUrl(value.url, baseUrl) : null;
+    if (url) return url;
+    const path = typeof value.path === 'string' ? findGlbUrl(value.path, baseUrl) : null;
+    if (path) return path;
     for (const item of Object.values(value)) {
       const url = findGlbUrl(item, baseUrl);
       if (url) return url;
     }
   }
   return null;
+}
+
+function findImageFile(value) {
+  if (!value) return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const file = findImageFile(item);
+      if (file) return file;
+    }
+    return null;
+  }
+  if (typeof value !== 'object') return null;
+  if (typeof value.path === 'string' &&
+      /\.(png|jpe?g|webp|bmp)(?:\?|$)/i.test(value.path)) {
+    return { path: value.path };
+  }
+  if (typeof value.url === 'string' &&
+      /\.(png|jpe?g|webp|bmp)(?:\?|$)/i.test(value.url)) {
+    return { path: value.url };
+  }
+  for (const item of Object.values(value)) {
+    const file = findImageFile(item);
+    if (file) return file;
+  }
+  return null;
+}
+
+async function callEndpoint(baseUrl, headers, sessionHash, endpoint, prompt, image) {
+  const apiName = endpoint.name.replace(/^\/+/, '');
+  const callResponse = await fetch(`${baseUrl}/gradio_api/call/${encodeURIComponent(apiName)}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      data: buildRequestData(endpoint.endpoint, prompt, image),
+      session_hash: sessionHash
+    })
+  });
+  const callText = await callResponse.text();
+  if (!callResponse.ok) {
+    throw new Error(`POST /gradio_api/call/${apiName}: HTTP ${callResponse.status} ${callResponse.statusText}: ${responseBodySummary(callText)}`);
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(callText);
+  } catch {
+    throw new Error(`Вызов ${endpoint.name} вернул некорректный JSON: ${responseBodySummary(callText)}`);
+  }
+  const callFailure = getResponseFailure(payload);
+  if (callFailure) throw new Error(`Вызов ${endpoint.name} завершился ошибкой: ${callFailure}`);
+  if (!payload?.event_id) return payload;
+
+  const deadline = Date.now() + 120000;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    const eventResponse = await fetch(
+      `${baseUrl}/gradio_api/call/${encodeURIComponent(apiName)}/${encodeURIComponent(payload.event_id)}`,
+      { headers }
+    );
+    if (!eventResponse.ok) {
+      const text = await eventResponse.text();
+      throw new Error(`GET Gradio event ${endpoint.name}: HTTP ${eventResponse.status} ${eventResponse.statusText}: ${responseBodySummary(text)}`);
+    }
+    const event = await readEventStream(eventResponse);
+    if (event.complete || event.result !== null) return event.result;
+  }
+  throw new Error(`Превышено время ожидания ответа от ${endpoint.name}`);
 }
 
 async function generateWithProvider(provider, prompt, image) {
@@ -189,53 +365,41 @@ async function generateWithProvider(provider, prompt, image) {
   const headers = { 'content-type': 'application/json' };
   if (process.env.HF_TOKEN) headers.authorization = `Bearer ${process.env.HF_TOKEN}`;
 
-  const configResponse = await fetch(`${baseUrl}/config`, { headers });
-  if (!configResponse.ok) {
-    const text = await configResponse.text();
-    throw new Error(`GET /config: HTTP ${configResponse.status} ${configResponse.statusText}: ${responseBodySummary(text)}`);
-  }
-  const config = await configResponse.json();
-  const apiName = findApiName(config);
-  if (!apiName) throw new Error(`В пространстве ${provider} не найдено доступное API`);
+  const info = await getApiInfo(baseUrl, headers);
+  const sessionHash = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  let imageFile = image ? await uploadImage(baseUrl, image, headers) : null;
+  let endpoint = findModelEndpoint(info, Boolean(imageFile));
 
-  const imageFile = image ? await uploadImage(baseUrl, image, headers) : null;
-  const data = buildRequestData(config, apiName, prompt, imageFile);
-  const callResponse = await fetch(`${baseUrl}/gradio_api/call/${encodeURIComponent(apiName)}`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ data })
-  });
-
-  const callText = await callResponse.text();
-  if (!callResponse.ok) {
-    throw new Error(`POST /gradio_api/call/${apiName}: HTTP ${callResponse.status} ${callResponse.statusText}: ${responseBodySummary(callText)}`);
-  }
-  let payload;
-  try {
-    payload = JSON.parse(callText);
-  } catch {
-    throw new Error(`Вызов Gradio вернул некорректный JSON: ${responseBodySummary(callText)}`);
-  }
-
-  const callFailure = getResponseFailure(payload);
-  if (callFailure) throw new Error(`Вызов Gradio завершился ошибкой: ${callFailure}`);
-  let glbUrl = payload ? findGlbUrl(payload, baseUrl) : null;
-  const eventId = payload?.event_id;
-  if (!glbUrl && eventId) {
-    const deadline = Date.now() + 120000;
-    while (Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      const eventResponse = await fetch(`${baseUrl}/gradio_api/call/${encodeURIComponent(apiName)}/${encodeURIComponent(eventId)}`, { headers });
-      if (!eventResponse.ok) {
-        const text = await eventResponse.text();
-        throw new Error(`GET Gradio event: HTTP ${eventResponse.status} ${eventResponse.statusText}: ${responseBodySummary(text)}`);
-      }
-      glbUrl = await readEventStream(eventResponse, baseUrl);
-      if (glbUrl) break;
+  if (!imageFile) {
+    const imageTarget = findModelEndpoint(info, true);
+    const targetNeedsImage = imageTarget && endpointParameters(imageTarget.endpoint).some(parameter =>
+      isImageParameter(parameter) && parameter.parameter_has_default === false
+    );
+    const imageGenerator = findPromptImageEndpoint(info);
+    if (targetNeedsImage && imageGenerator) {
+      const generatedImage = await callEndpoint(baseUrl, headers, sessionHash, imageGenerator, prompt, null);
+      imageFile = findImageFile(generatedImage);
+      if (!imageFile) throw new Error(`${imageGenerator.name} не вернул файл изображения`);
+      endpoint = imageTarget;
     }
   }
 
-  if (!glbUrl) throw new Error(`Пространство ${provider} не вернуло GLB`);
+  if (!endpoint) throw new Error('В Space не найден метод 3D-генерации с подходящими входными параметрами');
+  if (endpointParameters(endpoint.endpoint).some(parameter =>
+    isImageParameter(parameter) && parameter.parameter_has_default === false) && !imageFile) {
+    throw new Error(`Методу ${endpoint.name} требуется изображение`);
+  }
+
+  let result = await callEndpoint(baseUrl, headers, sessionHash, endpoint, prompt, imageFile);
+  let glbUrl = findGlbUrl(result, baseUrl);
+  if (!glbUrl) {
+    const postprocess = findModelPostprocessEndpoint(info);
+    if (postprocess) {
+      result = await callEndpoint(baseUrl, headers, sessionHash, postprocess, prompt, imageFile);
+      glbUrl = findGlbUrl(result, baseUrl);
+    }
+  }
+  if (!glbUrl) throw new Error(`Метод ${endpoint.name} не вернул GLB-модель`);
   return glbUrl;
 }
 
@@ -257,7 +421,7 @@ export default async function handler(request) {
   const provider = Object.hasOwn(PROVIDERS, body.provider) ? body.provider : 'auto';
   if (!prompt) return json(400, { ok: false, error: 'Добавьте описание модели' });
 
-  const providers = provider === 'auto' ? ['hunyuan', 'trellis', 'triposr'] : [provider];
+  const providers = provider === 'auto' ? ['trellis2', 'sf3d', 'sketch2trellis'] : [provider];
   const errors = [];
   let lastError = 'Не удалось получить ответ от Hugging Face';
   for (const selectedProvider of providers) {

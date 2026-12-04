@@ -478,7 +478,7 @@ $('forgeBtn')?.addEventListener('click', async () => {
       body: JSON.stringify({
         prompt,
         image,
-        provider: $('aiModelSelect')?.value || 'auto'
+        provider: $('aiProviderSelect')?.value || 'auto'
       }),
       signal: controller.signal
     });
@@ -496,18 +496,18 @@ $('forgeBtn')?.addEventListener('click', async () => {
 
     const payload = await response.json().catch(() => null);
     if (payload?.fallback) {
+      if (payload.details?.length) console.warn('[AI generation] Hugging Face Space errors:', payload.details);
       createDemoModel(prompt);
       stopForgeEffect();
-      const details = Array.isArray(payload.details) ? payload.details.join(' | ') : '';
       if (status) {
-        status.textContent = `Очереди Hugging Face заняты или недоступны. Создана демонстрационная модель по ключевым словам промпта.${details ? ` ${details}` : ''}`;
+        status.textContent = 'Не удалось получить облачную модель. На сцене создана демонстрационная модель по вашему описанию.';
       }
-      showToast('Облачные очереди заняты. На сцене создана демонстрационная модель.');
+      showToast('Создана демонстрационная модель по вашему описанию.');
       return;
     }
     if (!response.ok) {
-      const details = Array.isArray(payload?.details) ? ` | ${payload.details.join(' | ')}` : '';
-      throw new Error(`${payload?.error || 'Hugging Face нейросети временно недоступны.'}${details}`);
+      if (payload?.details?.length) console.warn('[AI generation] Hugging Face Space errors:', payload.details);
+      throw new Error(payload?.error || 'Не удалось выполнить облачную генерацию.');
     }
     if (!payload.ok || !payload.glbUrl) throw new Error(payload.error || 'Сервис не вернул GLB-модель.');
 
@@ -521,8 +521,12 @@ $('forgeBtn')?.addEventListener('click', async () => {
   } catch (error) {
     updateCrystals(5);
     stopForgeEffect();
-    if (status) status.textContent = error.message || 'Не удалось получить модель с Hugging Face.';
-    showToast(error.message || 'Не удалось получить модель с Hugging Face.');
+    console.warn('[AI generation] Request failed:', error);
+    const message = error.name === 'AbortError'
+      ? 'Генерация заняла слишком много времени. Попробуйте позже.'
+      : 'Не удалось выполнить генерацию. Попробуйте позже.';
+    if (status) status.textContent = message;
+    showToast(message);
   } finally {
     window.clearInterval(statusTimer);
   }
