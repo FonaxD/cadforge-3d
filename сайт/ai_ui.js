@@ -362,8 +362,46 @@ function createDemoModel(prompt) {
   const blue = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.28, metalness: 0.18 });
   const gold = new THREE.MeshStandardMaterial({ color: 0xffca72, roughness: 0.22, metalness: 0.7 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.34, metalness: 0.45 });
+  const includes = (...words) => words.some(word => text.includes(word));
 
-  if (text.includes('кристалл') || text.includes('артефакт')) {
+  if (includes('шлем', 'каска', 'helmet')) {
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(22, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      dark
+    );
+    shell.position.y = 17;
+    group.add(shell);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(21, 2, 8, 32), gold);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 13;
+    group.add(rim);
+    const noseGuard = new THREE.Mesh(new THREE.BoxGeometry(5, 23, 5), gold);
+    noseGuard.position.set(0, 3, 19);
+    group.add(noseGuard);
+  } else if (includes('меч', 'клинок', 'sword', 'blade')) {
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(-5, 2);
+    bladeShape.lineTo(-4, 55);
+    bladeShape.lineTo(0, 68);
+    bladeShape.lineTo(4, 55);
+    bladeShape.lineTo(5, 2);
+    bladeShape.closePath();
+    const blade = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(bladeShape, { depth: 3, bevelEnabled: true, bevelSize: 1, bevelThickness: 1, bevelSegments: 2 }),
+      blue
+    );
+    blade.position.z = -1.5;
+    group.add(blade);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(29, 5, 7), gold);
+    guard.position.y = 1;
+    group.add(guard);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 18, 12), dark);
+    grip.position.y = -10;
+    group.add(grip);
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(5, 12, 8), gold);
+    pommel.position.y = -21;
+    group.add(pommel);
+  } else if (includes('кристалл', 'артефакт', 'crystal', 'gem')) {
     const points = [
       [0, 0, 0, 11, blue],
       [-13, 4, 3, 8, gold],
@@ -376,21 +414,21 @@ function createDemoModel(prompt) {
       crystal.rotation.set(0.25, x * 0.02, z * 0.03);
       group.add(crystal);
     });
-  } else if (text.includes('шестер') || text.includes('механизм')) {
+  } else if (includes('шестер', 'механизм', 'gear')) {
     const gear = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 12, 32), dark);
     gear.rotation.x = Math.PI / 2;
     group.add(gear);
     for (let i = 0; i < 12; i++) {
       const angle = i * Math.PI * 2 / 12;
       const tooth = new THREE.Mesh(new THREE.BoxGeometry(8, 12, 6), gold);
-      tooth.position.set(Math.cos(angle) * 27, 0, Math.sin(angle) * 27);
-      tooth.rotation.y = -angle;
+      tooth.position.set(Math.cos(angle) * 27, Math.sin(angle) * 27, 0);
+      tooth.rotation.z = angle;
       group.add(tooth);
     }
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 16, 24), gold);
     hub.rotation.x = Math.PI / 2;
     group.add(hub);
-  } else if (text.includes('ваза') || text.includes('кубок')) {
+  } else if (includes('ваза', 'кубок', 'vase')) {
     const points = [
       new THREE.Vector2(6, 0),
       new THREE.Vector2(16, 10),
@@ -401,7 +439,7 @@ function createDemoModel(prompt) {
     ];
     const vase = new THREE.Mesh(new THREE.LatheGeometry(points, 48), blue);
     group.add(vase);
-  } else if (text.includes('щит') || text.includes('броня')) {
+  } else if (includes('щит', 'броня', 'shield')) {
     const shape = new THREE.Shape();
     shape.moveTo(-25, -28);
     shape.quadraticCurveTo(-30, 18, 0, 32);
@@ -413,6 +451,28 @@ function createDemoModel(prompt) {
     );
     shield.position.y = 30;
     group.add(shield);
+  } else if (includes('башня', 'tower')) {
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(18, 22, 48, 12), dark);
+    base.position.y = 24;
+    group.add(base);
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(14, 18, 30, 12), blue);
+    upper.position.y = 63;
+    group.add(upper);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(19, 25, 12), gold);
+    roof.position.y = 90;
+    group.add(roof);
+    for (let i = 0; i < 4; i++) {
+      const windowMesh = new THREE.Mesh(new THREE.BoxGeometry(5, 13, 3), gold);
+      const angle = i * Math.PI / 2;
+      windowMesh.position.set(Math.cos(angle) * 18, 30, Math.sin(angle) * 18);
+      windowMesh.rotation.y = -angle;
+      group.add(windowMesh);
+    }
+  } else if (includes('пирамида', 'pyramid')) {
+    const pyramid = new THREE.Mesh(new THREE.ConeGeometry(34, 58, 4), gold);
+    pyramid.position.y = 29;
+    pyramid.rotation.y = Math.PI / 4;
+    group.add(pyramid);
   } else {
     const sculpture = new THREE.Mesh(new THREE.TorusKnotGeometry(18, 6, 180, 20), blue);
     sculpture.position.y = 28;
@@ -421,21 +481,11 @@ function createDemoModel(prompt) {
   }
 
   scene.remove(importedModel);
-  group.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(group);
-  const size = box.getSize(new THREE.Vector3());
-  const targetHeight = 60;
-  if (size.y > 0) group.scale.multiplyScalar(targetHeight / size.y);
-  group.updateMatrixWorld(true);
-  const scaled = new THREE.Box3().setFromObject(group);
-  const center = scaled.getCenter(new THREE.Vector3());
-  group.position.x -= center.x;
-  group.position.z -= center.z;
-  group.position.y -= scaled.min.y;
   scene.add(group);
   importedModel = group;
   lastImportedObject = group.clone(true);
-  return group;
+  applyModelScale(group);
+  return importedModel;
 }
 
 $('forgeBtn')?.addEventListener('click', async () => {
@@ -471,7 +521,7 @@ $('forgeBtn')?.addEventListener('click', async () => {
   try {
     const image = referenceImage ? await fileToDataUrl(referenceImage) : null;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 130000);
+    const timeout = window.setTimeout(() => controller.abort(), 160000);
     const responsePromise = fetch(WORKER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

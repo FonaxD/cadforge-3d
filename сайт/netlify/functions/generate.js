@@ -3,8 +3,8 @@ export const config = {
 };
 
 const PROVIDERS = {
-  trellis2: 'https://prithivmlmods-trellis-2-text-to-3d.hf.space',
   sf3d: 'https://stabilityai-stable-fast-3d.hf.space',
+  trellis2: 'https://prithivmlmods-trellis-2-text-to-3d.hf.space',
   sketch2trellis: 'https://linoyts-sketch-to-3d.hf.space'
 };
 
@@ -94,6 +94,7 @@ function endpointNameScore(name) {
 function findModelEndpoint(info, imageAvailable) {
   return Object.entries(info.named_endpoints || {})
     .map(([name, endpoint]) => {
+      if (/^\/?(update_|lambda(?:_|$)|start_session|preprocess|reset)/i.test(name)) return null;
       const parameters = endpointParameters(endpoint);
       const hasImage = parameters.some(isImageParameter);
       const hasPrompt = parameters.some(isPromptParameter);
@@ -108,19 +109,6 @@ function findModelEndpoint(info, imageAvailable) {
       const score = (endpointReturnsModel(endpoint) ? 100 : 0) +
         (hasImage ? 40 : 0) + (hasPrompt ? 25 : 0) + endpointNameScore(name);
       return { name, endpoint, score };
-    })
-    .filter(Boolean)
-    .sort((a, b) => b.score - a.score)[0] || null;
-}
-
-function findPromptImageEndpoint(info) {
-  return Object.entries(info.named_endpoints || {})
-    .map(([name, endpoint]) => {
-      const parameters = endpointParameters(endpoint);
-      if (!parameters.some(isPromptParameter) ||
-          parameters.some(isImageParameter) ||
-          !endpointReturnsImage(endpoint)) return null;
-      return { name, endpoint, score: endpointNameScore(name) };
     })
     .filter(Boolean)
     .sort((a, b) => b.score - a.score)[0] || null;
@@ -150,10 +138,17 @@ function imageValueForParameter(parameter, image) {
   return image;
 }
 
-function buildRequestData(endpoint, prompt, image) {
+function buildRequestData(endpoint, prompt, image, provider) {
   return endpointParameters(endpoint).map(parameter => {
     if (isImageParameter(parameter)) return imageValueForParameter(parameter, image);
     if (isPromptParameter(parameter)) return prompt;
+    if (provider === 'sf3d') {
+      const name = String(parameter.parameter_name || '').toLowerCase();
+      if (name === 'fr' || name === 'foreground_ratio') return 0.85;
+      if (name === 'remesh_option') return 'None';
+      if (name === 'vertex_count') return -1;
+      if (name === 'texture_size') return 512;
+    }
     if (parameter.parameter_has_default) return parameter.parameter_default;
     const component = String(parameter.component || '').toLowerCase();
     const type = String(parameter.type?.type || '').toLowerCase();
@@ -182,14 +177,10 @@ function responseBodySummary(text) {
 }
 
 async function uploadImage(baseUrl, image, headers) {
-  const match = image.match(/^data:([^;,]+);base64,([\s\S]+)$/);
-  if (!match) throw new Error('Референс должен быть изображением в формате data URL base64');
-
-  const mimeType = match[1];
-  const bytes = Uint8Array.from(atob(match[2]), character => character.charCodeAt(0));
+  const { bytes, mimeType, filename } = image;
   const extension = mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'jpg';
   const form = new FormData();
-  form.append('files', new Blob([bytes], { type: mimeType }), `reference.${extension}`);
+  form.append('files', new Blob([bytes], { type: mimeType }), filename || `reference.${extension}`);
 
   const uploadHeaders = {};
   if (headers.authorization) uploadHeaders.authorization = headers.authorization;
@@ -209,19 +200,58 @@ async function uploadImage(baseUrl, image, headers) {
   } catch {
     throw new Error(`Загрузка изображения вернула некорректный JSON: ${responseBodySummary(responseText)}`);
   }
-  const path = Array.isArray(uploaded)
+  const uploadedFile = Array.isArray(uploaded)
     ? uploaded[0]
     : uploaded?.path || uploaded?.files?.[0];
+  const path = typeof uploadedFile === 'string' ? uploadedFile : uploadedFile?.path;
   if (typeof path !== 'string' || !path) {
     throw new Error(`В ответе загрузки нет пути файла Gradio: ${responseBodySummary(responseText)}`);
   }
   return { path };
 }
 
+async function createReferenceImage(prompt, dataUrl) {
+  if (dataUrl) {
+    const match = dataUrl.match(/^data:(image\/[^;,]+);base64,([\s\S]+)$/i);
+    if (!match) throw new Error('Референс должен быть изображением в формате DataURL');
+    return {
+      bytes: Uint8Array.from(atob(match[2]), character => character.charCodeAt(0)),
+      mimeType: match[1],
+      filename: `reference.${match[1].split('/')[1].replace(/[^a-z0-9]/gi, '') || 'jpg'}`
+    };
+  }
+
+  const referencePrompt = `${prompt}, single 3d object isolated on pure white background, studio render`;
+  const encodedPrompt = encodeURIComponent(referencePrompt);
+  const pollinationsKey = process.env.POLLINATIONS_API_KEY;
+  const url = pollinationsKey
+    ? `https://gen.pollinations.ai/image/${encodedPrompt}?width=512&height=512&nologo=true`
+    : `https://image.pollinations.ai/prompt/${encodedPrompt}?width=512&height=512&nologo=true`;
+  const pollinationsHeaders = pollinationsKey
+    ? { authorization: `Bearer ${pollinationsKey}` }
+    : {};
+  const response = await fetch(url, {
+    headers: pollinationsHeaders,
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Pollinations: HTTP ${response.status} ${response.statusText}: ${responseBodySummary(text)}`);
+  }
+  const mimeType = response.headers.get('content-type')?.split(';')[0] || '';
+  if (!mimeType.startsWith('image/')) {
+    throw new Error(`Pollinations вернул неожиданный тип данных: ${mimeType || 'неизвестно'}`);
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (!bytes.length) throw new Error('Pollinations вернул пустое изображение');
+  return { bytes, mimeType, filename: `reference.${mimeType.split('/')[1] || 'jpg'}` };
+}
+
 async function readEventStream(response) {
   const text = await response.text();
   let result = null;
   let complete = false;
+  let hasEvent = false;
   let eventType = '';
 
   for (const line of text.split(/\r?\n/)) {
@@ -229,6 +259,7 @@ async function readEventStream(response) {
     if (!trimmed) continue;
     if (trimmed.startsWith('event:')) {
       eventType = trimmed.slice(6).trim().toLowerCase();
+      hasEvent = true;
       continue;
     }
     const payload = trimmed.startsWith('data:') ? trimmed.slice(5).trim() : trimmed;
@@ -249,7 +280,7 @@ async function readEventStream(response) {
     }
     eventType = '';
   }
-  return { result, complete };
+  return { result, complete, hasEvent };
 }
 
 function parseJson(text) {
@@ -291,38 +322,15 @@ function findGlbUrl(value, baseUrl) {
   return null;
 }
 
-function findImageFile(value) {
-  if (!value) return null;
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const file = findImageFile(item);
-      if (file) return file;
-    }
-    return null;
-  }
-  if (typeof value !== 'object') return null;
-  if (typeof value.path === 'string' &&
-      /\.(png|jpe?g|webp|bmp)(?:\?|$)/i.test(value.path)) {
-    return { path: value.path };
-  }
-  if (typeof value.url === 'string' &&
-      /\.(png|jpe?g|webp|bmp)(?:\?|$)/i.test(value.url)) {
-    return { path: value.url };
-  }
-  for (const item of Object.values(value)) {
-    const file = findImageFile(item);
-    if (file) return file;
-  }
-  return null;
-}
-
-async function callEndpoint(baseUrl, headers, sessionHash, endpoint, prompt, image) {
+async function callEndpoint(baseUrl, headers, sessionHash, endpoint, prompt, image, provider, deadline) {
   const apiName = endpoint.name.replace(/^\/+/, '');
+  const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
   const callResponse = await fetch(`${baseUrl}/gradio_api/call/${encodeURIComponent(apiName)}`, {
     method: 'POST',
     headers,
+    signal,
     body: JSON.stringify({
-      data: buildRequestData(endpoint.endpoint, prompt, image),
+      data: buildRequestData(endpoint.endpoint, prompt, image, provider),
       session_hash: sessionHash
     })
   });
@@ -341,19 +349,18 @@ async function callEndpoint(baseUrl, headers, sessionHash, endpoint, prompt, ima
   if (callFailure) throw new Error(`Вызов ${endpoint.name} завершился ошибкой: ${callFailure}`);
   if (!payload?.event_id) return payload;
 
-  const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 1500));
     const eventResponse = await fetch(
       `${baseUrl}/gradio_api/call/${encodeURIComponent(apiName)}/${encodeURIComponent(payload.event_id)}`,
-      { headers }
+      { headers, signal }
     );
     if (!eventResponse.ok) {
       const text = await eventResponse.text();
       throw new Error(`GET Gradio event ${endpoint.name}: HTTP ${eventResponse.status} ${eventResponse.statusText}: ${responseBodySummary(text)}`);
     }
     const event = await readEventStream(eventResponse);
-    if (event.complete || event.result !== null) return event.result;
+    if (event.complete || (!event.hasEvent && event.result !== null)) return event.result;
   }
   throw new Error(`Превышено время ожидания ответа от ${endpoint.name}`);
 }
@@ -365,37 +372,19 @@ async function generateWithProvider(provider, prompt, image) {
   const headers = { 'content-type': 'application/json' };
   if (process.env.HF_TOKEN) headers.authorization = `Bearer ${process.env.HF_TOKEN}`;
 
+  const imageFile = await uploadImage(baseUrl, image, headers);
   const info = await getApiInfo(baseUrl, headers);
   const sessionHash = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  let imageFile = image ? await uploadImage(baseUrl, image, headers) : null;
-  let endpoint = findModelEndpoint(info, Boolean(imageFile));
+  const deadline = Date.now() + 50000;
+  const endpoint = findModelEndpoint(info, true);
+  if (!endpoint) throw new Error('В Space не найден главный эндпоинт 3D-генерации');
 
-  if (!imageFile) {
-    const imageTarget = findModelEndpoint(info, true);
-    const targetNeedsImage = imageTarget && endpointParameters(imageTarget.endpoint).some(parameter =>
-      isImageParameter(parameter) && parameter.parameter_has_default === false
-    );
-    const imageGenerator = findPromptImageEndpoint(info);
-    if (targetNeedsImage && imageGenerator) {
-      const generatedImage = await callEndpoint(baseUrl, headers, sessionHash, imageGenerator, prompt, null);
-      imageFile = findImageFile(generatedImage);
-      if (!imageFile) throw new Error(`${imageGenerator.name} не вернул файл изображения`);
-      endpoint = imageTarget;
-    }
-  }
-
-  if (!endpoint) throw new Error('В Space не найден метод 3D-генерации с подходящими входными параметрами');
-  if (endpointParameters(endpoint.endpoint).some(parameter =>
-    isImageParameter(parameter) && parameter.parameter_has_default === false) && !imageFile) {
-    throw new Error(`Методу ${endpoint.name} требуется изображение`);
-  }
-
-  let result = await callEndpoint(baseUrl, headers, sessionHash, endpoint, prompt, imageFile);
+  let result = await callEndpoint(baseUrl, headers, sessionHash, endpoint, prompt, imageFile, provider, deadline);
   let glbUrl = findGlbUrl(result, baseUrl);
   if (!glbUrl) {
     const postprocess = findModelPostprocessEndpoint(info);
     if (postprocess) {
-      result = await callEndpoint(baseUrl, headers, sessionHash, postprocess, prompt, imageFile);
+      result = await callEndpoint(baseUrl, headers, sessionHash, postprocess, prompt, imageFile, provider, deadline);
       glbUrl = findGlbUrl(result, baseUrl);
     }
   }
@@ -417,16 +406,25 @@ export default async function handler(request) {
   }
 
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
-  const image = typeof body.image === 'string' ? body.image : null;
+  const image = typeof body.image === 'string' && body.image ? body.image : null;
   const provider = Object.hasOwn(PROVIDERS, body.provider) ? body.provider : 'auto';
   if (!prompt) return json(400, { ok: false, error: 'Добавьте описание модели' });
 
-  const providers = provider === 'auto' ? ['trellis2', 'sf3d', 'sketch2trellis'] : [provider];
+  let referenceImage;
+  try {
+    referenceImage = await createReferenceImage(prompt, image);
+  } catch (error) {
+    const detail = `Референс: ${error instanceof Error ? error.message : String(error)}`;
+    console.error('[generate] Не удалось подготовить референс:', error);
+    return json(502, { ok: false, fallback: true, error: detail, details: [detail] });
+  }
+
+  const providers = provider === 'auto' ? ['sf3d', 'trellis2', 'sketch2trellis'] : [provider];
   const errors = [];
   let lastError = 'Не удалось получить ответ от Hugging Face';
   for (const selectedProvider of providers) {
     try {
-      const glbUrl = await generateWithProvider(selectedProvider, prompt, image);
+      const glbUrl = await generateWithProvider(selectedProvider, prompt, referenceImage);
       return json(200, { ok: true, provider: selectedProvider, glbUrl });
     } catch (error) {
       lastError = `${selectedProvider}: ${error instanceof Error ? error.message : String(error)}`;
