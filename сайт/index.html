@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090c14">
+  <title>CADForge 3D — кузница цифровых моделей</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090c14;
+      --surface: #101520;
+      --surface-raised: #151c2a;
+      --surface-soft: #1a2232;
+      --border: rgba(165, 184, 218, .12);
+      --border-strong: rgba(165, 184, 218, .2);
+      --text: #edf2fb;
+      --muted: #8d99ad;
+      --cyan: #67d8ff;
+      --violet: #9c83ff;
+      --green: #6de0b0;
+      --amber: #ffca72;
+      --radius: 16px;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      min-width: 320px;
+      min-height: 100vh;
+      margin: 0;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse at 68% -20%, rgba(80, 104, 196, .12), transparent 40%),
+        var(--bg);
+      color: var(--text);
+    }
+    button, input, textarea, select { font: inherit; }
+    button { color: inherit; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+    .hidden { display: none !important; }
+    .app-header {
+      position: relative;
+      z-index: 3;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 76px;
+      padding: 0 28px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(12, 16, 25, .92);
+      backdrop-filter: blur(18px);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    #logoCanvas { display: block; width: 52px; height: 52px; flex: 0 0 52px; }
+    .brand-copy { display: flex; align-items: center; gap: 12px; }
+    .brand-name { font-size: 19px; font-weight: 750; letter-spacing: -.045em; white-space: nowrap; }
+    .brand-name span { color: var(--cyan); }
+    .beta-badge, .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      border: 1px solid rgba(156, 131, 255, .26);
+      border-radius: 999px;
+      padding: 5px 9px;
+      background: rgba(156, 131, 255, .08);
+      color: #b7a7ff;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .header-right { display: flex; align-items: center; gap: 13px; }
+    .crystal-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 38px;
+      padding: 0 13px;
+      border: 1px solid rgba(255, 202, 114, .2);
+      border-radius: 12px;
+      background: rgba(255, 202, 114, .07);
+      color: var(--amber);
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .crystal-icon { font-size: 16px; }
+    .profile-chip {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 4px 8px 4px 4px;
+      background: transparent;
+    }
+    .profile-chip:hover { border-color: var(--border); background: rgba(255,255,255,.025); }
+    .crystal-pill { cursor: pointer; }
+    .forge-progress {
+      position: absolute;
+      z-index: 5;
+      left: 50%;
+      bottom: 58px;
+      transform: translateX(-50%);
+      min-width: 220px;
+      padding: 10px 16px;
+      border: 1px solid rgba(103,216,255,.28);
+      border-radius: 999px;
+      background: rgba(8,13,24,.88);
+      color: #d9f6ff;
+      font-size: 11px;
+      font-weight: 700;
+      text-align: center;
+      box-shadow: 0 12px 42px rgba(37,126,187,.18);
+      backdrop-filter: blur(10px);
+    }
+    .avatar {
+      display: grid;
+      width: 32px;
+      height: 32px;
+      place-items: center;
+      border: 1px solid var(--border-strong);
+      border-radius: 50%;
+      background: var(--surface-soft);
+      color: var(--cyan);
+      font-weight: 700;
+    }
+    .app-shell { display: flex; height: calc(100vh - 76px); min-height: 0; }
+    .app-nav {
+      display: flex;
+      width: 224px;
+      flex: 0 0 224px;
+      flex-direction: column;
+      gap: 7px;
+      padding: 23px 14px 16px;
+      border-right: 1px solid var(--border);
+      background: rgba(12, 16, 25, .7);
+    }
+    .nav-caption, .side-caption {
+      margin: 0 10px 8px;
+      color: #68758a;
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+    }
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      min-height: 44px;
+      padding: 0 12px;
+      border: 1px solid transparent;
+      border-radius: 11px;
+      background: transparent;
+      color: #a6b0c1;
+      text-align: left;
+      cursor: pointer;
+      transition: background .16s ease, color .16s ease, border-color .16s ease;
+    }
+    .nav-btn:hover { background: rgba(255,255,255,.035); color: var(--text); }
+    .nav-btn.active {
+      border-color: rgba(103, 216, 255, .13);
+      background: linear-gradient(100deg, rgba(103,216,255,.12), rgba(103,216,255,.035));
+      color: #d7f6ff;
+    }
+    .nav-icon { display: grid; width: 20px; place-items: center; color: var(--cyan); font-size: 15px; }
+    .nav-spacer { flex: 1; }
+    .nav-pro {
+      width: 100%;
+      min-height: 42px;
+      border: 1px solid rgba(156,131,255,.26);
+      border-radius: 11px;
+      background: rgba(156,131,255,.08);
+      color: #c6baff;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .workspace { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+    .view { min-height: 100%; }
+    .view-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
+    .view-heading h1 { margin: 5px 0 0; font-size: clamp(24px, 3vw, 34px); letter-spacing: -.045em; }
+    .view-heading p { max-width: 580px; margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+    .eyebrow { border-color: rgba(103,216,255,.2); background: rgba(103,216,255,.07); color: var(--cyan); }
+    .home-view { padding: clamp(22px, 4vw, 48px); }
+    .home-hero {
+      position: relative;
+      display: grid;
+      min-height: 310px;
+      grid-template-columns: minmax(0, 1.2fr) minmax(230px, .8fr);
+      align-items: center;
+      gap: 24px;
+      overflow: hidden;
+      padding: clamp(24px, 4vw, 46px);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      background:
+        radial-gradient(ellipse at 80% 45%, rgba(86, 128, 233, .19), transparent 38%),
+        linear-gradient(135deg, #121a2a, #101520 68%);
+    }
+    .home-hero h1 { max-width: 680px; margin: 15px 0 12px; font-size: clamp(27px, 4vw, 46px); line-height: 1.12; letter-spacing: -.05em; }
+    .home-hero p { max-width: 620px; color: #a5b1c5; line-height: 1.7; }
+    .home-visual { display: grid; min-height: 230px; place-items: center; }
+    .home-community { margin-top: 22px; }
+    .home-community-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .home-community-head strong { font-size: 13px; }
+    .home-community-link { border: 0; background: transparent; color: var(--cyan); font-size: 11px; cursor: pointer; }
+    .home-community-grid { display: grid; grid-template-columns: repeat(6, minmax(120px, 1fr)); gap: 10px; }
+    .home-model-card { overflow: hidden; min-height: 118px; border: 1px solid var(--border); border-radius: 12px; background: #111722; cursor: pointer; }
+    .home-model-card:hover { border-color: rgba(103,216,255,.32); }
+    .home-model-card img { display: block; width: 100%; height: 82px; object-fit: cover; }
+    .home-model-card span { display: block; overflow: hidden; padding: 8px; color: #cad5e7; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+    .home-crystal { color: var(--cyan); font-size: 112px; line-height: 1; text-shadow: 0 0 42px rgba(103,216,255,.55); }
+    .home-visual canvas { width: min(100%, 300px); height: 230px; }
+    .prompt-composer { display: flex; gap: 10px; max-width: 650px; margin-top: 24px; }
+    .text-input, .select-input, .editor {
+      width: 100%;
+      border: 1px solid var(--border-strong);
+      border-radius: 11px;
+      background: #0c111b;
+      color: var(--text);
+    }
+    .text-input { min-width: 0; min-height: 44px; padding: 0 13px; }
+    .primary-btn, .secondary-btn, .soft-btn, .download-btn, .segment-btn, .template-btn {
+      border: 1px solid transparent;
+      border-radius: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform .15s ease, filter .15s ease, border-color .15s ease;
+    }
+    .primary-btn:hover, .secondary-btn:hover, .soft-btn:hover, .download-btn:hover { filter: brightness(1.09); transform: translateY(-1px); }
+    .primary-btn { min-height: 44px; padding: 0 17px; background: linear-gradient(100deg, #5bcdf3, #8b8bff); color: #09121c; }
+    .secondary-btn { min-height: 40px; padding: 0 14px; border-color: var(--border-strong); background: var(--surface-soft); color: #c8d4e7; }
+    .soft-btn { min-height: 36px; padding: 0 12px; border-color: var(--border); background: rgba(255,255,255,.035); color: #b8c5da; font-size: 12px; }
+    .studio-view { display: flex; min-height: 100%; }
+    .studio-sidebar {
+      display: flex;
+      width: 352px;
+      flex: 0 0 352px;
+      flex-direction: column;
+      gap: 14px;
+      overflow: auto;
+      padding: 20px;
+      border-right: 1px solid var(--border);
+      background: rgba(15, 20, 32, .78);
+    }
+    .studio-heading { margin: 0; font-size: 20px; letter-spacing: -.035em; }
+    .studio-subtitle { margin: -7px 0 2px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .forge-description { min-height: 118px; resize: vertical; padding: 13px; line-height: 1.55; }
+    .image-upload-row { display: flex; align-items: center; gap: 10px; }
+    .image-upload-btn {
+      display: grid;
+      width: 52px;
+      height: 52px;
+      flex: 0 0 52px;
+      place-items: center;
+      border: 1px dashed rgba(103,216,255,.38);
+      border-radius: 12px;
+      background: rgba(103,216,255,.055);
+      color: var(--cyan);
+      font-size: 25px;
+      cursor: pointer;
+    }
+    .image-preview-name { min-width: 0; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+    .forge-action { width: 100%; min-height: 48px; margin-top: 2px; font-size: 13px; }
+    .forge-status { display: flex; align-items: center; gap: 8px; min-height: 22px; color: #b4c3d8; font-size: 11px; }
+    .forge-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 14px rgba(103,216,255,.7); }
+    .studio-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .studio-tab-btn {
+      min-height: 38px;
+      padding: 7px 9px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: #111725;
+      color: #9eabc0;
+      font-size: 11px;
+      font-weight: 650;
+      text-align: left;
+      cursor: pointer;
+      transition: .15s ease;
+    }
+    .studio-tab-btn:hover { border-color: rgba(103,216,255,.35); color: var(--text); }
+    .studio-tab-btn.active {
+      border-color: rgba(103,216,255,.43);
+      background: linear-gradient(110deg, rgba(103,216,255,.15), rgba(156,131,255,.1));
+      color: #e4faff;
+    }
+    .panel { display: flex; flex-direction: column; gap: 13px; }
+    .section-title { padding-bottom: 9px; border-bottom: 1px solid var(--border); color: #d8e1ef; font-size: 13px; font-weight: 700; }
+    .control { display: flex; flex-direction: column; gap: 7px; }
+    .control-header { display: flex; justify-content: space-between; gap: 10px; color: #abb7c9; font-size: 11px; }
+    .control-header strong { color: var(--cyan); font-weight: 650; }
+    input[type="range"] { width: 100%; height: 4px; accent-color: var(--cyan); cursor: pointer; }
+    .check-row { display: flex; align-items: center; gap: 8px; color: #b6c1d2; font-size: 11px; cursor: pointer; }
+    input[type="checkbox"] { accent-color: var(--cyan); }
+    .button-row, .segment-row, .template-row, .ai-row { display: flex; flex-wrap: wrap; gap: 7px; }
+    .segment-btn, .template-btn { flex: 1; min-height: 35px; padding: 6px 8px; border-color: var(--border); background: #171f2e; color: #aebbd0; font-size: 10px; }
+    .segment-btn.active { border-color: rgba(103,216,255,.42); background: rgba(103,216,255,.12); color: #d7f7ff; }
+    .download-btn { flex: 1; min-height: 38px; padding: 0 10px; background: linear-gradient(100deg, #63ddb5, #91e6c6); color: #08251d; font-size: 11px; }
+    .secondary-btn.small { flex: 1; min-height: 38px; padding: 0 8px; font-size: 11px; }
+    .ai-box { padding: 12px; border: 1px solid rgba(103,216,255,.17); border-radius: 12px; background: rgba(103,216,255,.045); }
+    .ai-box label { display: block; margin-bottom: 8px; color: #a9d8e8; font-size: 11px; font-weight: 650; }
+    .ai-row { flex-wrap: nowrap; }
+    .ai-row .text-input { min-height: 38px; font-size: 11px; }
+    .ai-row .primary-btn { min-height: 38px; padding: 0 12px; font-size: 11px; }
+    .ai-status, .ai-hint { min-height: 16px; margin: 8px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+    .select-input { min-height: 36px; padding: 0 10px; font-size: 11px; }
+    .editor { min-height: 126px; resize: vertical; padding: 11px; color: #a9e3ff; font: 11px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .upload-label { display: inline-flex; flex: 1; align-items: center; justify-content: center; min-height: 38px; padding: 0 9px; border: 1px solid var(--border-strong); border-radius: 10px; color: #bdc9dc; font-size: 11px; cursor: pointer; }
+    .viewport-wrap { position: relative; flex: 1; min-width: 0; min-height: 480px; overflow: hidden; background: radial-gradient(ellipse at 52% 45%, #151d2d 0%, #0d111a 54%, #090c14 100%); }
+    #viewport { position: absolute; inset: 0; min-width: 0; min-height: 0; }
+    #viewport canvas { display: block; width: 100%; height: 100%; }
+    .viewport-label, .viewport-controls { position: absolute; z-index: 1; pointer-events: none; }
+    .viewport-label { top: 20px; left: 22px; color: #d8e3f3; font-size: 12px; font-weight: 650; }
+    .viewport-controls { bottom: 17px; left: 20px; padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; background: rgba(13,17,26,.76); color: #8794a9; font-size: 10px; }
+    .gallery-view, .market-view { padding: clamp(20px, 3vw, 36px); }
+    .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 17px 0; }
+    .filter-btn { min-height: 34px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: #9eabc0; font-size: 11px; cursor: pointer; }
+    .filter-btn.active { border-color: rgba(103,216,255,.38); background: rgba(103,216,255,.1); color: #cef4ff; }
+    .gallery-grid, .market-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+    .gallery-card, .market-card {
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: linear-gradient(145deg, #141b29, #101520);
+      cursor: pointer;
+      transition: transform .16s ease, border-color .16s ease;
+    }
+    .gallery-card:hover, .market-card:hover { transform: translateY(-3px); border-color: rgba(103,216,255,.3); }
+    .gcard-img, .mcard-img { display: grid; height: 138px; place-items: center; overflow: hidden; background: radial-gradient(circle at center, #202c41, #111722); color: #b9c9e2; font-size: 42px; }
+    .gcard-img img { width: 100%; height: 100%; object-fit: cover; }
+    .gcard-body, .mcard-info { padding: 12px; }
+    .gcard-title, .mcard-title { color: #e0e7f2; font-size: 12px; font-weight: 700; line-height: 1.45; }
+    .gcard-author, .mcard-author { margin-top: 5px; color: var(--muted); font-size: 10px; }
+    .mcard-img { height: 110px; }
+    .mcard-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 12px; }
+    .mcard-price { color: var(--amber); font-size: 10px; font-weight: 700; }
+    .buy-btn { min-height: 30px; padding: 0 9px; border: 1px solid rgba(103,216,255,.2); border-radius: 8px; background: rgba(103,216,255,.09); color: #bceeff; font-size: 10px; cursor: pointer; }
+    .card-actions { display: grid; grid-template-columns: 1fr; gap: 7px; padding: 0 12px 12px; }
+    .card-action { min-height: 34px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,.035); color: #c9d7e9; font-size: 10px; cursor: pointer; }
+    .card-action.primary { border-color: rgba(103,216,255,.26); background: rgba(103,216,255,.09); color: #cef4ff; }
+    .profile-menu, .shop-grid { display: grid; gap: 10px; }
+    .profile-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .profile-stat { padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255,255,255,.025); }
+    .profile-stat strong { display: block; margin-top: 4px; color: var(--cyan); font-size: 18px; }
+    .shop-pack { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,.025); }
+    .shop-pack-name strong { display: block; margin-bottom: 4px; }
+    .shop-pack-name span { color: var(--muted); font-size: 11px; }
+    .shop-pack-price { color: var(--amber); font-size: 12px; font-weight: 800; }
+    .toast {
+      position: fixed;
+      z-index: 200;
+      right: 20px;
+      bottom: 20px;
+      max-width: 360px;
+      padding: 12px 15px;
+      border: 1px solid rgba(109,224,176,.28);
+      border-radius: 11px;
+      background: rgba(12,23,26,.96);
+      color: #cefae7;
+      font-size: 12px;
+      box-shadow: 0 18px 55px rgba(0,0,0,.38);
+      transform: translateY(20px);
+      opacity: 0;
+      pointer-events: none;
+      transition: .22s ease;
+    }
+    .toast.visible { transform: translateY(0); opacity: 1; }
+    .modal-bg {
+      position: fixed;
+      z-index: 20;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: rgba(3,5,10,.78);
+      backdrop-filter: blur(8px);
+    }
+    .modal { display: flex; width: min(100%, 430px); flex-direction: column; gap: 13px; padding: 23px; border: 1px solid var(--border-strong); border-radius: 17px; background: #121926; box-shadow: 0 25px 80px rgba(0,0,0,.4); }
+    .modal h2, .modal h3 { margin: 0; font-size: 19px; letter-spacing: -.03em; }
+    .modal p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
+    .modal .text-input { min-height: 40px; }
+    .modal-close { align-self: flex-end; }
+    .modal-link { display: block; padding: 11px; border-radius: 10px; background: rgba(103,216,255,.1); color: #c7f1ff; text-align: center; text-decoration: none; font-size: 12px; font-weight: 700; }
+    #sketchfabPlayerContainer { aspect-ratio: 16 / 9; overflow: hidden; border-radius: 11px; background: #080b11; }
+    #sketchfabPlayerContainer iframe { width: 100%; height: 100%; border: 0; }
+    .welcome-screen {
+      position: fixed;
+      z-index: 100;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      overflow: auto;
+      padding: 22px;
+      background:
+        radial-gradient(ellipse at 72% 45%, rgba(81,117,220,.2), transparent 34%),
+        radial-gradient(ellipse at 25% 80%, rgba(90,209,228,.08), transparent 36%),
+        rgba(7,10,17,.97);
+      backdrop-filter: blur(18px);
+    }
+    .welcome-card {
+      position: relative;
+      display: grid;
+      width: min(100%, 1040px);
+      min-height: 490px;
+      grid-template-columns: minmax(0, 1.15fr) minmax(260px, .85fr);
+      align-items: center;
+      gap: 25px;
+      overflow: hidden;
+      padding: clamp(26px, 5vw, 62px);
+      border: 1px solid rgba(167,190,228,.16);
+      border-radius: 25px;
+      background: linear-gradient(130deg, rgba(19,27,42,.96), rgba(14,19,30,.95));
+      box-shadow: 0 32px 120px rgba(0,0,0,.48);
+    }
+    .welcome-copy h1 { max-width: 640px; margin: 18px 0 13px; font-size: clamp(32px, 5vw, 55px); line-height: 1.04; letter-spacing: -.055em; }
+    .welcome-copy h1 span { color: var(--cyan); }
+    .welcome-copy > p { max-width: 560px; margin: 0; color: #a6b2c5; font-size: 15px; line-height: 1.75; }
+    .welcome-visual { position: relative; display: grid; min-height: 290px; place-items: center; }
+    #welcomeCanvas { width: min(100%, 370px); height: 300px; }
+    .welcome-orbit { position: absolute; width: min(90%, 290px); aspect-ratio: 1; border: 1px solid rgba(103,216,255,.14); border-radius: 50%; box-shadow: 0 0 65px rgba(103,216,255,.07), inset 0 0 55px rgba(103,216,255,.035); pointer-events: none; }
+    .welcome-reward { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; padding: 9px 13px; border: 1px solid rgba(255,202,114,.2); border-radius: 10px; background: rgba(255,202,114,.07); color: var(--amber); font-size: 12px; font-weight: 750; }
+    .google-login { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; margin-top: 14px; padding: 0 18px; border: 1px solid rgba(103,216,255,.34); border-radius: 11px; background: linear-gradient(105deg, rgba(73,186,225,.2), rgba(132,112,244,.19)); color: #e5f7ff; font-size: 13px; font-weight: 750; cursor: pointer; transition: filter .16s ease, transform .16s ease; }
+    .google-login:hover { filter: brightness(1.15); transform: translateY(-1px); }
+    .google-mark { display: grid; width: 21px; height: 21px; place-items: center; border-radius: 50%; background: #f5f7fb; color: #4778db; font-size: 13px; font-weight: 800; }
+    .welcome-note { margin-top: 12px !important; color: #778398 !important; font-size: 10px !important; }
+    @media (max-width: 930px) {
+      .app-nav { width: 66px; flex-basis: 66px; padding: 18px 9px; }
+      .nav-caption, .nav-label, .nav-pro { display: none; }
+      .nav-btn { justify-content: center; padding: 0; }
+      .studio-sidebar { width: 320px; flex-basis: 320px; }
+      .home-community-grid { grid-template-columns: repeat(3, minmax(120px, 1fr)); }
+    }
+    @media (max-width: 680px) {
+      body { overflow: auto; }
+      .app-header { height: 66px; padding: 0 12px; }
+      #logoCanvas { width: 42px; height: 42px; flex-basis: 42px; }
+      .brand { gap: 6px; }
+      .brand-copy { gap: 7px; }
+      .brand-name { font-size: 15px; }
+      .beta-badge { display: none; }
+      .header-right { gap: 7px; }
+      .profile-chip { display: none; }
+      .app-shell { height: calc(100vh - 66px); min-height: 600px; }
+      .app-nav { width: 54px; flex-basis: 54px; padding: 14px 6px; }
+      .studio-view { flex-direction: column; }
+      .studio-sidebar { width: 100%; flex: 0 0 auto; max-height: 54vh; border-right: 0; border-bottom: 1px solid var(--border); }
+      .viewport-wrap { min-height: 360px; }
+      .home-hero { grid-template-columns: 1fr; }
+      .home-visual { display: none; }
+      .welcome-card { grid-template-columns: 1fr; gap: 4px; }
+      .welcome-visual { min-height: 150px; grid-row: 1; }
+      #welcomeCanvas { height: 165px; }
+      .welcome-orbit { width: 155px; }
+      .welcome-copy h1 { font-size: clamp(31px, 9vw, 45px); }
+    }
+    @media (max-width: 430px) {
+      .crystal-pill { min-height: 34px; padding: 0 9px; font-size: 11px; }
+      .app-nav { width: 47px; flex-basis: 47px; }
+      .nav-icon { font-size: 13px; }
+      .prompt-composer { flex-direction: column; }
+      .prompt-composer .primary-btn { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <canvas id="logoCanvas" width="104" height="104" aria-label="CADForge 3D"></canvas>
+      <div class="brand-copy">
+        <div class="brand-name">CADForge <span>3D</span></div>
+        <span class="beta-badge">Бета-версия v0.9</span>
+      </div>
+    </div>
+    <div class="header-right">
+      <button class="crystal-pill" id="crystalPill" type="button" aria-label="Пополнить баланс кристаллов"><span class="crystal-icon">✧</span><span id="crystalCount">15</span><span>кристаллов</span></button>
+      <button class="profile-chip" id="userBadge" type="button" aria-label="Открыть профиль"><span class="avatar" id="userAvatar">К</span><span id="userName">Гость кузницы</span></button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <nav class="app-nav" aria-label="Основная навигация">
+      <p class="nav-caption">Рабочее пространство</p>
+      <button class="nav-btn" id="navHome" type="button"><span class="nav-icon">⌂</span><span class="nav-label">Главная</span></button>
+      <button class="nav-btn active" id="navStudio" type="button"><span class="nav-icon">◈</span><span class="nav-label">3D-Студия</span></button>
+      <button class="nav-btn" id="navGallery" type="button"><span class="nav-icon">▧</span><span class="nav-label">Галерея сообщества</span></button>
+      <button class="nav-btn" id="navMarket" type="button"><span class="nav-icon">◇</span><span class="nav-label">Торговая площадка</span></button>
+      <button class="nav-btn" id="openOrderBtn" type="button"><span class="nav-icon">↗</span><span class="nav-label">Заказать модель</span></button>
+      <div class="nav-spacer"></div>
+      <button class="nav-pro" id="navProBtn" type="button">✦ CADForge PRO / Пополнить</button>
+    </nav>
+
+    <main class="workspace">
+      <section class="view home-view hidden" id="homeView">
+        <div class="home-hero">
+          <div>
+            <span class="eyebrow">Ваша цифровая кузница</span>
+            <h1>Идея становится<br>точной 3D-моделью</h1>
+            <p>Создавайте параметрические детали, экспериментируйте с формой и экспортируйте готовые модели в STL.</p>
+            <div class="prompt-composer">
+              <input class="text-input" id="homePrompt" type="text" placeholder="Например: переходник с 80 на 100 мм">
+              <button class="primary-btn" id="homeGenBtn" type="button">Начать ковку <span aria-hidden="true">→</span></button>
+            </div>
+          </div>
+          <div class="home-visual" aria-hidden="true"><div class="welcome-orbit"></div><span class="home-crystal">✧</span></div>
+        </div>
+        <div class="home-community">
+          <div class="home-community-head"><strong>Популярное в галерее сообщества</strong><button class="home-community-link" id="openCommunityFromHome" type="button">Открыть галерею →</button></div>
+          <div class="home-community-grid" id="homeCommunityGrid"></div>
+        </div>
+      </section>
+
+      <section class="view studio-view" id="studioView">
+        <aside class="studio-sidebar">
+          <h1 class="studio-heading">3D-Студия</h1>
+          <p class="studio-subtitle">Создайте модель нейросетью или подготовьте готовую 3D-форму.</p>
+          <div class="studio-tabs" role="tablist" aria-label="Режимы генерации">
+            <button class="studio-tab-btn active" id="toolAiBtn" type="button" role="tab" aria-selected="true">1. ИИ-кузница 3D</button>
+            <button class="studio-tab-btn" id="toolImportBtn" type="button" role="tab" aria-selected="false">2. Импорт и подготовка</button>
+          </div>
+
+          <div class="panel" id="aiForgePanel" role="tabpanel" aria-labelledby="toolAiBtn">
+            <div class="section-title">1. ИИ-кузница 3D (Текст / Фото в 3D)</div>
+            <label class="control">
+              <span class="control-header"><span>Описание модели</span><strong>Text-to-3D</strong></span>
+              <textarea class="editor forge-description" id="aiPrompt" spellcheck="true" placeholder="Например: бронзовый амулет-дракон с резными чешуйками"></textarea>
+            </label>
+            <div class="image-upload-row">
+              <label class="image-upload-btn" for="aiImageInput" title="Загрузить референс-картинку">+</label>
+              <input class="hidden" type="file" id="aiImageInput" accept="image/png,image/jpeg,image/webp">
+              <div class="image-preview-name" id="aiImageName">Референс-картинка не выбрана</div>
+            </div>
+            <label class="control">
+              <span class="control-header"><span>Нейросеть</span></span>
+              <select class="select-input" id="aiModelSelect">
+                <option value="auto">Автовыбор (Умная очередь)</option>
+                <option value="hunyuan">Hunyuan3D-2 (Детализация)</option>
+                <option value="trellis">TRELLIS (Чёткие формы)</option>
+                <option value="triposr">TripoSR (Быстрый черновик)</option>
+              </select>
+            </label>
+            <div class="forge-status" id="aiStatus" aria-live="polite">Горн готов к ковке</div>
+            <button class="primary-btn forge-action" id="forgeBtn" type="button">Выковать 3D-модель</button>
+          </div>
+
+          <div class="panel hidden" id="importPanel" role="tabpanel" aria-labelledby="toolImportBtn">
+            <div class="section-title">2. Импорт и подготовка 3D (.GLB / .STL)</div>
+            <p class="ai-hint">Загрузите файл модели для подготовки к работе в студии. Поддерживаемые форматы: GLB, GLTF, STL.</p>
+            <label class="control"><span class="control-header"><span>Высота модели</span><strong id="valScaleH">60 мм</strong></span><input type="range" id="scaleH" min="15" max="200" value="60"></label>
+            <label class="check-row"><input type="checkbox" id="addBasePlate" checked> Подставка 2 мм</label>
+            <div class="forge-status" id="importStatus" aria-live="polite">Файл не выбран</div>
+            <div class="button-row"><label class="upload-label">Выбрать GLB / GLTF / STL<input class="hidden" type="file" id="localModelInput" accept=".glb,.gltf,.stl"></label><button class="download-btn" id="dl5" type="button">Экспорт .STL</button></div>
+          </div>
+
+          <button class="soft-btn" id="openProBtn" type="button">✦ Открыть CADForge PRO</button>
+        </aside>
+        <section class="viewport-wrap" aria-label="Предпросмотр модели">
+          <div class="viewport-label">Предпросмотр · миллиметры</div>
+          <div id="viewport"></div>
+          <div class="forge-progress hidden" id="forgeProgress" aria-live="polite">Разогреваем горн...</div>
+          <div class="viewport-controls">ЛКМ — вращение &nbsp;·&nbsp; Колесо — масштаб &nbsp;·&nbsp; ПКМ — сдвиг</div>
+        </section>
+      </section>
+
+      <section class="view gallery-view hidden" id="galleryView">
+        <div class="view-heading"><div><span class="eyebrow">Вдохновение сообщества</span><h1>Галерея сообщества</h1><p>Открывайте модели сообщества Sketchfab и используйте превью в ИИ-кузнице.</p></div></div>
+        <div class="toolbar" aria-label="Фильтр галереи">
+          <button class="filter-btn active" data-cat="all" type="button">Все модели</button>
+          <button class="filter-btn" data-cat="print" type="button">3D-печать</button>
+          <button class="filter-btn" data-cat="mech" type="button">Механика</button>
+          <button class="filter-btn" data-cat="char" type="button">Персонажи</button>
+          <button class="filter-btn" data-cat="decor" type="button">Декор</button>
+        </div>
+        <div class="gallery-grid" id="galleryGrid" aria-live="polite"></div>
+      </section>
+
+      <section class="view market-view hidden" id="marketView">
+        <div class="view-heading">
+          <div><span class="eyebrow">Работы сообщества</span><h1>Торговая площадка</h1><p>Публикуйте свои идеи, открывайте модели других мастеров и обменивайте кристаллы.</p></div>
+          <button class="primary-btn" id="openPublishModalBtn" type="button">＋ Опубликовать модель</button>
+        </div>
+        <div class="market-grid" id="marketGrid"></div>
+      </section>
+    </main>
+  </div>
+
+  <section class="welcome-screen hidden" id="welcomeScreen" aria-label="Добро пожаловать в CADForge 3D">
+    <div class="welcome-card">
+      <div class="welcome-copy">
+        <span class="eyebrow">Откройте свою кузницу</span>
+        <h1>От идеи —<br>к <span>точной форме</span></h1>
+        <p>Выкуй любую 3D-модель из идеи — от точного CAD до арт-объектов</p>
+        <div class="welcome-reward"><span aria-hidden="true">✧</span> +15 кристаллов</div>
+        <button class="google-login" id="googleLoginBtn" type="button"><span class="google-mark" aria-hidden="true">G</span>Войти в кузницу через Google</button>
+        <p class="welcome-note">Нажимая «Войти», вы создаёте локальный демо-профиль кузнеца.</p>
+      </div>
+      <div class="welcome-visual"><div class="welcome-orbit"></div><canvas id="welcomeCanvas" width="600" height="460" aria-hidden="true"></canvas></div>
+    </div>
+  </section>
+
+  <div class="modal-bg hidden" id="sketchfabModal" role="dialog" aria-modal="true" aria-labelledby="sketchfabModalTitle">
+    <div class="modal" style="width:min(100%, 850px)">
+      <button class="soft-btn modal-close" id="closeSketchfabModal" type="button">Закрыть</button>
+      <h2 id="sketchfabModalTitle">Модель сообщества</h2>
+      <div id="sketchfabPlayerContainer"></div>
+      <div class="button-row">
+        <button class="primary-btn" id="useAsReferenceBtn" type="button">Использовать как референс в ИИ</button>
+        <button class="secondary-btn" id="importReferenceBtn" type="button">Импортировать в подготовку (.GLB / .STL)</button>
+      </div>
+    </div>
+  </div>
+  <div class="modal-bg hidden" id="profileModal" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
+    <div class="modal">
+      <button class="soft-btn modal-close" id="closeProfileModal" type="button">Закрыть</button>
+      <h3 id="profileTitle">Профиль кузнеца</h3>
+      <div class="profile-menu">
+        <div class="profile-stats">
+          <div class="profile-stat"><span>Кристаллы</span><strong id="profileCrystalCount">0</strong></div>
+          <div class="profile-stat"><span>Статус</span><strong id="profileStatus">Гость</strong></div>
+        </div>
+        <button class="primary-btn" id="profileLoginBtn" type="button">Сменить профиль / Войти через Google</button>
+        <button class="secondary-btn" id="profileLogoutBtn" type="button">Выйти</button>
+      </div>
+    </div>
+  </div>
+  <div class="modal-bg hidden" id="crystalShopModal" role="dialog" aria-modal="true" aria-labelledby="crystalShopTitle">
+    <div class="modal">
+      <button class="soft-btn modal-close" id="closeCrystalShopModal" type="button">Закрыть</button>
+      <h3 id="crystalShopTitle">Магазин кристаллов</h3>
+      <p>Бета-пополнение зачисляется мгновенно и сохраняется на вашем устройстве.</p>
+      <div class="shop-grid">
+        <div class="shop-pack"><div class="shop-pack-name"><strong>Старт</strong><span>+25 кристаллов</span></div><button class="primary-btn crystal-package" type="button" data-crystals="25">Получить / Купить</button></div>
+        <div class="shop-pack"><div class="shop-pack-name"><strong>Мастер</strong><span>+100 кристаллов</span></div><button class="primary-btn crystal-package" type="button" data-crystals="100">Получить / Купить</button></div>
+        <div class="shop-pack"><div class="shop-pack-name"><strong>Кузнец</strong><span>+300 кристаллов</span></div><button class="primary-btn crystal-package" type="button" data-crystals="300">Получить / Купить</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="modal-bg hidden" id="publishModal" role="dialog" aria-modal="true">
+    <div class="modal">
+      <h3>Опубликовать модель</h3>
+      <input class="text-input" id="pubTitle" type="text" placeholder="Название модели">
+      <input class="text-input" id="pubAuthor" type="text" placeholder="Имя автора">
+      <input class="text-input" id="pubPrice" type="number" min="1" value="10" placeholder="Цена в кристаллах">
+      <div class="button-row"><button class="primary-btn" id="confirmPublishBtn" type="button">Опубликовать</button><button class="soft-btn" id="closePublishModal" type="button">Отмена</button></div>
+    </div>
+  </div>
+  <div class="modal-bg hidden" id="proModal" role="dialog" aria-modal="true">
+    <div class="modal">
+      <button class="soft-btn modal-close" id="closeProBtn" type="button">Закрыть</button>
+      <h3>CADForge 3D PRO</h3>
+      <p>Расширенные возможности для тех, кто создаёт каждый день.</p>
+      <a class="modal-link" href="https://t.me" target="_blank" rel="noreferrer">Узнать о PRO-доступе</a>
+    </div>
+  </div>
+  <div class="modal-bg hidden" id="orderModal" role="dialog" aria-modal="true">
+    <div class="modal">
+      <button class="soft-btn modal-close" id="closeOrderBtn" type="button">Закрыть</button>
+      <h3>Заказать индивидуальную 3D-модель</h3>
+      <p>Подготовьте описание, чертёж или эскиз — и обсудите разработку с инженером.</p>
+      <a class="modal-link" href="https://kwork.ru" target="_blank" rel="noreferrer">Перейти к заказу</a>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./js/three.module.js",
+        "three/addons/": "./js/"
+      }
+    }
+  </script>
+  <script type="module" src="./ai_ui.js"></script>
+</body>
+</html>
