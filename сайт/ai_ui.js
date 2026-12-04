@@ -198,6 +198,7 @@ function initWelcomeCanvas() {
 
 initLogoCanvas();
 initWelcomeCanvas();
+if ($('aiStatus')) $('aiStatus').textContent = 'Готов к работе в облаке';
 
 export function triggerForgeAnimation() {
   isForging = true;
@@ -271,13 +272,23 @@ $('aiImageInput')?.addEventListener('change', event => {
 });
 
 async function fileToDataUrl(file) {
-  if (typeof file === 'string') return file;
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
+  const image = typeof file === 'string' ? await createImageBitmap(await (await fetch(file)).blob()) : await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Не удалось подготовить canvas для сжатия референса.');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const scale = Math.min(canvas.width / image.width, canvas.height / image.height);
+    const width = image.width * scale;
+    const height = image.height * scale;
+    context.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+    return canvas.toDataURL('image/jpeg', 0.82);
+  } finally {
+    image.close();
+  }
 }
 
 async function loadGeneratedObject(response) {
@@ -477,16 +488,27 @@ $('forgeBtn')?.addEventListener('click', async () => {
     try {
       response = await responsePromise;
     } catch (error) {
-      throw new Error('Сервер генерации недоступен. Запустите сайт через Netlify Dev или подключите /api/generate.');
+      if (error.name === 'AbortError') throw new Error('Облачная генерация превысила лимит ожидания.');
+      throw new Error(`Не удалось связаться с облачной функцией генерации: ${error.message}`);
     } finally {
       window.clearTimeout(timeout);
     }
 
-    if (!response.ok) {
-      const payload = await response.json().catch(() => null);
-      throw new Error(payload?.error || 'Hugging Face нейросети временно недоступны.');
+    const payload = await response.json().catch(() => null);
+    if (payload?.fallback) {
+      createDemoModel(prompt);
+      stopForgeEffect();
+      const details = Array.isArray(payload.details) ? payload.details.join(' | ') : '';
+      if (status) {
+        status.textContent = `Очереди Hugging Face заняты или недоступны. Создана демонстрационная модель по ключевым словам промпта.${details ? ` ${details}` : ''}`;
+      }
+      showToast('Облачные очереди заняты. На сцене создана демонстрационная модель.');
+      return;
     }
-    const payload = await response.json();
+    if (!response.ok) {
+      const details = Array.isArray(payload?.details) ? ` | ${payload.details.join(' | ')}` : '';
+      throw new Error(`${payload?.error || 'Hugging Face нейросети временно недоступны.'}${details}`);
+    }
     if (!payload.ok || !payload.glbUrl) throw new Error(payload.error || 'Сервис не вернул GLB-модель.');
 
     const modelResponse = await fetch(payload.glbUrl);
@@ -499,7 +521,7 @@ $('forgeBtn')?.addEventListener('click', async () => {
   } catch (error) {
     updateCrystals(5);
     stopForgeEffect();
-    if (status) status.textContent = 'Сервер генерации недоступен. Запустите Netlify Dev: netlify dev';
+    if (status) status.textContent = error.message || 'Не удалось получить модель с Hugging Face.';
     showToast(error.message || 'Не удалось получить модель с Hugging Face.');
   } finally {
     window.clearInterval(statusTimer);

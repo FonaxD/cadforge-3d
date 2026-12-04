@@ -59,19 +59,83 @@ function buildRequestData(config, apiName, prompt, image) {
   return data;
 }
 
+function getResponseFailure(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  if (payload.error) {
+    return typeof payload.error === 'string' ? payload.error : JSON.stringify(payload.error);
+  }
+  if (['error', 'failed'].includes(String(payload.status || '').toLowerCase())) {
+    const detail = payload.message || payload.msg || payload;
+    return typeof detail === 'string' ? detail : JSON.stringify(detail);
+  }
+  return null;
+}
+
+function responseBodySummary(text) {
+  return text.trim().slice(0, 1500) || '(пустой ответ)';
+}
+
+async function uploadImage(baseUrl, image, headers) {
+  const match = image.match(/^data:([^;,]+);base64,([\s\S]+)$/);
+  if (!match) throw new Error('Референс должен быть изображением в формате data URL base64');
+
+  const mimeType = match[1];
+  const bytes = Uint8Array.from(atob(match[2]), character => character.charCodeAt(0));
+  const extension = mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'jpg';
+  const form = new FormData();
+  form.append('files', new Blob([bytes], { type: mimeType }), `reference.${extension}`);
+
+  const uploadHeaders = {};
+  if (headers.authorization) uploadHeaders.authorization = headers.authorization;
+  const response = await fetch(`${baseUrl}/gradio_api/upload`, {
+    method: 'POST',
+    headers: uploadHeaders,
+    body: form
+  });
+  const responseText = await response.text();
+  if (!response.ok) {
+    throw new Error(`Загрузка изображения: HTTP ${response.status} ${response.statusText}: ${responseBodySummary(responseText)}`);
+  }
+
+  let uploaded;
+  try {
+    uploaded = JSON.parse(responseText);
+  } catch {
+    throw new Error(`Загрузка изображения вернула некорректный JSON: ${responseBodySummary(responseText)}`);
+  }
+  const path = Array.isArray(uploaded)
+    ? uploaded[0]
+    : uploaded?.path || uploaded?.files?.[0];
+  if (typeof path !== 'string' || !path) {
+    throw new Error(`В ответе загрузки нет пути файла Gradio: ${responseBodySummary(responseText)}`);
+  }
+  return { path };
+}
+
 async function readEventStream(response, baseUrl) {
   const text = await response.text();
   let glbUrl = null;
+  let eventType = '';
 
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
+    if (trimmed.startsWith('event:')) {
+      eventType = trimmed.slice(6).trim().toLowerCase();
+      continue;
+    }
     const payload = trimmed.startsWith('data:') ? trimmed.slice(5).trim() : trimmed;
     try {
       const parsed = JSON.parse(payload);
+      const failure = getResponseFailure(parsed);
+      if (failure) throw new Error(failure);
+      if (eventType === 'error') throw new Error(payload);
       glbUrl = findGlbUrl(parsed, baseUrl);
       if (glbUrl) return glbUrl;
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && (getResponseFailure(parseJson(payload)) || eventType === 'error')) {
+        throw new Error(`Gradio event ${eventType || 'error'}: ${error.message}`);
+      }
       const match = payload.match(/https?:\/\/[^"' <>\s]+\.glb(?:\?[^"' <>\s]*)?/i);
       if (match) glbUrl = match[0];
       if (!glbUrl) {
@@ -80,8 +144,17 @@ async function readEventStream(response, baseUrl) {
       }
       if (glbUrl) return glbUrl;
     }
+    eventType = '';
   }
   return glbUrl;
+}
+
+function parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 function findGlbUrl(value, baseUrl) {
@@ -117,21 +190,35 @@ async function generateWithProvider(provider, prompt, image) {
   if (process.env.HF_TOKEN) headers.authorization = `Bearer ${process.env.HF_TOKEN}`;
 
   const configResponse = await fetch(`${baseUrl}/config`, { headers });
-  if (!configResponse.ok) throw new Error(`Нет доступа к пространству ${provider}`);
+  if (!configResponse.ok) {
+    const text = await configResponse.text();
+    throw new Error(`GET /config: HTTP ${configResponse.status} ${configResponse.statusText}: ${responseBodySummary(text)}`);
+  }
   const config = await configResponse.json();
   const apiName = findApiName(config);
   if (!apiName) throw new Error(`В пространстве ${provider} не найдено доступное API`);
 
-  const data = buildRequestData(config, apiName, prompt, image);
+  const imageFile = image ? await uploadImage(baseUrl, image, headers) : null;
+  const data = buildRequestData(config, apiName, prompt, imageFile);
   const callResponse = await fetch(`${baseUrl}/gradio_api/call/${encodeURIComponent(apiName)}`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ data })
   });
 
-  let payload = await callResponse.json().catch(() => null);
-  if (!callResponse.ok) throw new Error(`Пространство ${provider} отклонило запрос`);
+  const callText = await callResponse.text();
+  if (!callResponse.ok) {
+    throw new Error(`POST /gradio_api/call/${apiName}: HTTP ${callResponse.status} ${callResponse.statusText}: ${responseBodySummary(callText)}`);
+  }
+  let payload;
+  try {
+    payload = JSON.parse(callText);
+  } catch {
+    throw new Error(`Вызов Gradio вернул некорректный JSON: ${responseBodySummary(callText)}`);
+  }
 
+  const callFailure = getResponseFailure(payload);
+  if (callFailure) throw new Error(`Вызов Gradio завершился ошибкой: ${callFailure}`);
   let glbUrl = payload ? findGlbUrl(payload, baseUrl) : null;
   const eventId = payload?.event_id;
   if (!glbUrl && eventId) {
@@ -139,7 +226,10 @@ async function generateWithProvider(provider, prompt, image) {
     while (Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 1500));
       const eventResponse = await fetch(`${baseUrl}/gradio_api/call/${encodeURIComponent(apiName)}/${encodeURIComponent(eventId)}`, { headers });
-      if (!eventResponse.ok) continue;
+      if (!eventResponse.ok) {
+        const text = await eventResponse.text();
+        throw new Error(`GET Gradio event: HTTP ${eventResponse.status} ${eventResponse.statusText}: ${responseBodySummary(text)}`);
+      }
       glbUrl = await readEventStream(eventResponse, baseUrl);
       if (glbUrl) break;
     }
@@ -169,14 +259,22 @@ export default async function handler(request) {
 
   const providers = provider === 'auto' ? ['hunyuan', 'trellis', 'triposr'] : [provider];
   const errors = [];
+  let lastError = 'Не удалось получить ответ от Hugging Face';
   for (const selectedProvider of providers) {
     try {
       const glbUrl = await generateWithProvider(selectedProvider, prompt, image);
       return json(200, { ok: true, provider: selectedProvider, glbUrl });
     } catch (error) {
-      errors.push(`${selectedProvider}: ${error.message}`);
+      lastError = `${selectedProvider}: ${error instanceof Error ? error.message : String(error)}`;
+      console.error(`[generate] Hugging Face Space "${selectedProvider}" failed:`, error);
+      errors.push(lastError);
     }
   }
 
-  return json(502, { ok: false, error: 'Все нейросети Hugging Face недоступны', details: errors });
+  return json(502, {
+    ok: false,
+    fallback: true,
+    error: lastError,
+    details: errors
+  });
 }
